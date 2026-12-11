@@ -25,8 +25,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\MSILEmulator\MSILEmulator.csproj" />
-    <ProjectReference Include="..\X86Emulator\X86Emulator.csproj" />
+    <ProjectReference Include="..\NoFuserEx\UnconfuserEx-master\MSILEmulator\MSILEmulator.csproj" />
+    <ProjectReference Include="..\NoFuserEx\UnconfuserEx-master\X86Emulator\X86Emulator.csproj" />
   </ItemGroup>
 
 </Project>

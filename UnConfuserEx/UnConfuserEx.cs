@@ -9,6 +9,7 @@ using log4net.Config;
 using UnConfuserEx.Protections.Delegates;
 using UnConfuserEx.Protections.AntiDebug;
 using UnConfuserEx.Protections.AntiDump;
+using UnConfuserEx.Protections.ProxyFix;
 
 namespace UnConfuserEx
 {
@@ -20,22 +21,67 @@ namespace UnConfuserEx
         {
             XmlConfigurator.Configure(typeof(UnConfuserEx).Assembly.GetManifestResourceStream("UnConfuserEx.log4net.xml"));
 
-            if (args.Length < 1 || args.Length > 2)
+            string? outputArg = null;
+            string? gamePath = null;
+            var positional = new List<string>();
+            for (var i = 0; i < args.Length; i++)
             {
-                Logger.Error("Usage: unconfuser.exe <module path> <output path>");
-                return 1;
+                if (args[i] == "--game-path" && i + 1 < args.Length)
+                {
+                    gamePath = args[++i];
+                }
+                else if (args[i].StartsWith("--game-path="))
+                {
+                    gamePath = args[i].Substring("--game-path=".Length);
+                }
+                else if (args[i].StartsWith("--"))
+                {
+                    Logger.Error($"Unknown option: {args[i]}");
+                    Logger.Error("Usage: unconfuser.exe <module path> [output path] [--game-path <game folder>]");
+                    return 1;
+                }
+                else
+                {
+                    positional.Add(args[i]);
+                }
             }
 
-            var path = Path.GetFullPath(args[0]);
+            if (positional.Count < 1 || positional.Count > 2)
+            {
+                Logger.Error("Usage: unconfuser.exe <module path> [output path] [--game-path <game folder>]");
+                return 1;
+            }
+            outputArg = positional.Count == 2 ? positional[1] : null;
+
+            var path = Path.GetFullPath(positional[0]);
             if (!File.Exists(path))
             {
                 Logger.Error($"File {path} does not exist");
                 return 1;
             }
 
-            // Load the module
-            ModuleContext context = new();
+            // Optional game assemblies: --game-path, or ask when interactive.
+            // Answering no (or a bad path) runs exactly as before, bare.
+            if (gamePath == null && GameAssemblies.ShouldPrompt())
+                gamePath = GameAssemblies.PromptForGameFolder();
+
+            List<string>? gameFolders = null;
+            if (!string.IsNullOrWhiteSpace(gamePath))
+            {
+                gameFolders = GameAssemblies.NormalizeFolders(gamePath);
+                if (gameFolders == null)
+                    Logger.Warn($"Game folder not usable, continuing without assemblies: {gamePath}");
+            }
+
+            // Load the module (resolving external references against the
+            // chosen game folder when one was given)
+            ModuleContext context = gameFolders != null
+                ? GameAssemblies.CreateContextWith(gameFolders)
+                : new ModuleContext();
             ModuleDefMD module = ModuleDefMD.Load(path, context);
+
+            if (gameFolders != null)
+                GameAssemblies.ScanAndReport(module, gameFolders);
 
             var pipeline = new List<IProtection>
             {
@@ -49,6 +95,9 @@ namespace UnConfuserEx
                 new ResourcesRemover(),
                 new ConstantsRemover(),
                 new RefProxyRemover(),
+                // Method-mode RefProxy proxies + static helper inlining/dead-code
+                // removal, so the output needs no separate ProxyFixerCLI pass.
+                new ProxyFixRemover(),
                 new AntiDumpRemover(),
                 new UnicodeRemover(),
 
@@ -83,10 +132,10 @@ namespace UnConfuserEx
             }
 
             var newPath = $"{Path.GetDirectoryName(path)}\\{Path.GetFileNameWithoutExtension(path)}-deobfuscated{Path.GetExtension(path)}";
-            if (args.Length == 2)
+            if (outputArg != null)
             {
                 // Use the user supplied path
-                newPath = args[1];
+                newPath = outputArg;
             }
 
             // Write the module back

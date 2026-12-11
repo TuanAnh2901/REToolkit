@@ -35,9 +35,15 @@ namespace UnConfuserEx.Protections
 
         private void RenameTypeDefs()
         {
+            var usedTypeFullNames = new HashSet<string>();
             foreach (var type in Module!.GetTypes())
             {
-                NewTypeInfo[type] = new TypeInfo(type);
+                if (!Utils.IsInvalidName(type.Name.ToString()))
+                    usedTypeFullNames.Add(type.FullName.ToString());
+            }
+            foreach (var type in Module!.GetTypes())
+            {
+                NewTypeInfo[type] = new TypeInfo(type, usedTypeFullNames);
             }
         }
 
